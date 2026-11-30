@@ -1744,14 +1744,14 @@ private final class ActivatingPanel: NSPanel {
 
         super.sendEvent(event)
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        case .leftMouseDown:
             // Defer activation to the next run loop to avoid QoS inversion warnings inside AppKit.
             RunLoop.main.perform(inModes: [.common]) { [weak self] in
                 // A reading aid closes immediately from its SwiftUI menus. The
                 // mouse-down that opened one of those menus may leave this
                 // activation queued until after close(), so never bring a panel
                 // back once the close action has hidden it.
-                guard let self, self.isVisible, !self.isClosing else { return }
+                guard let self, self.isVisible, !self.isClosing, self.isOnActiveSpace else { return }
                 self.makeKeyAndOrderFront(nil)
                 if !self.isKeyWindow {
                     self.makeKey()

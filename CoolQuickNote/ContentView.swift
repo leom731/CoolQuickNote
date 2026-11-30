@@ -1528,6 +1528,7 @@ struct NoteTextEditor: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.tabSpaces = tabSpaces
+        textView.updateWrappedLineIndents()
 
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
@@ -1566,6 +1567,7 @@ struct NoteTextEditor: NSViewRepresentable {
         if textView.tabSpaces != tabSpaces {
             textView.tabSpaces = tabSpaces
         }
+        textView.updateWrappedLineIndents()
 
         if isFocused, textView.window?.firstResponder != textView {
             DispatchQueue.main.async {
@@ -1604,6 +1606,60 @@ struct NoteTextEditor: NSViewRepresentable {
 
 final class TabInsertionTextView: NSTextView {
     var tabSpaces: String = "    "
+
+    /// Keeps soft-wrapped lines aligned with text that was indented using Tab.
+    /// A newline begins a separate paragraph, so hard-returned lines do not
+    /// inherit the preceding paragraph's visual indent.
+    func updateWrappedLineIndents() {
+        guard let textStorage,
+              !string.isEmpty,
+              !tabSpaces.isEmpty else { return }
+
+        let fullText = string as NSString
+        let indentUnitLength = (tabSpaces as NSString).length
+        let effectiveFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let indentUnitWidth = (tabSpaces as NSString).size(withAttributes: [.font: effectiveFont]).width
+
+        textStorage.beginEditing()
+        var paragraphLocation = 0
+        while paragraphLocation < fullText.length {
+            let paragraphRange = fullText.paragraphRange(
+                for: NSRange(location: paragraphLocation, length: 0)
+            )
+            var indentLevel = 0
+            var location = paragraphRange.location
+            let paragraphEnd = NSMaxRange(paragraphRange)
+
+            while location + indentUnitLength <= paragraphEnd,
+                  fullText.substring(with: NSRange(location: location, length: indentUnitLength)) == self.tabSpaces {
+                indentLevel += 1
+                location += indentUnitLength
+            }
+
+            let style = NSMutableParagraphStyle()
+            style.firstLineHeadIndent = 0
+            style.headIndent = CGFloat(indentLevel) * indentUnitWidth
+            textStorage.addAttribute(.paragraphStyle, value: style, range: paragraphRange)
+            paragraphLocation = paragraphEnd
+        }
+        textStorage.endEditing()
+
+        // A trailing newline has no character range on which to store the new
+        // paragraph's style. Reset the insertion style so the next typed line
+        // does not inherit the previous paragraph's hanging indent.
+        if selectedRange().location == fullText.length,
+           let lastCharacter = string.last,
+           lastCharacter.isNewline {
+            var attributes = typingAttributes
+            attributes[.paragraphStyle] = NSMutableParagraphStyle()
+            typingAttributes = attributes
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        updateWrappedLineIndents()
+    }
 
     override func insertTab(_ sender: Any?) {
         if isEditable {
