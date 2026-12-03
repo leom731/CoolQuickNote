@@ -472,7 +472,7 @@ struct ContentView: View {
                 VStack(spacing: 10) {
                     Text("Close Note")
                         .font(.system(size: 16, weight: .semibold))
-                    Text("Save this note before closing?")
+                    Text("You can reopen this note from the Reopen Recently Closed Notes menu.")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -482,7 +482,7 @@ struct ContentView: View {
                             saveToNotesApp(closeAfterSave: true)
                         }
                         Button("Save to Stickies and Close", action: saveToStickiesApp)
-                        Button("Discard", role: .destructive, action: discardNote)
+                        Button("Close and Keep Note", action: closeNoteAndKeepInHistory)
                         Button("Cancel") {
                             showCloseConfirmation = false
                         }
@@ -1130,7 +1130,7 @@ struct ContentView: View {
         }
     }
 
-    private func discardNote() {
+    private func closeNoteAndKeepInHistory() {
         DispatchQueue.main.async {
             appDelegate.closeNote(id: noteId)
         }
