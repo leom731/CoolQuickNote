@@ -1607,9 +1607,7 @@ struct NoteTextEditor: NSViewRepresentable {
 final class TabInsertionTextView: NSTextView {
     var tabSpaces: String = "    "
 
-    /// Keeps soft-wrapped lines aligned with text that was indented using Tab.
-    /// A newline begins a separate paragraph, so hard-returned lines do not
-    /// inherit the preceding paragraph's visual indent.
+    /// Keeps soft-wrapped lines aligned with their paragraph's Tab indentation.
     func updateWrappedLineIndents() {
         guard let textStorage,
               !string.isEmpty,
@@ -1667,6 +1665,26 @@ final class TabInsertionTextView: NSTextView {
         } else {
             super.insertTab(sender)
         }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        guard isEditable, selectedRanges.count == 1, !hasMarkedText() else {
+            super.insertNewline(sender)
+            return
+        }
+
+        let selection = selectedRange()
+        let text = string as NSString
+        let line = text.lineRange(for: NSRange(location: selection.location, length: 0))
+        let beforeSelection = NSRange(location: line.location, length: selection.location - line.location)
+        let indentation = text.substring(with: beforeSelection).prefix { $0 == " " || $0 == "\t" }
+
+        guard !indentation.isEmpty, text.substring(with: line).contains(where: { !$0.isWhitespace }) else {
+            super.insertNewline(sender)
+            return
+        }
+
+        insertText("\n" + indentation, replacementRange: selection)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
