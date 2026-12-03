@@ -42,6 +42,22 @@ private struct RecentItemRemovalConfirmation {
     let isReadingAid: Bool
 }
 
+private enum NoteDialog: Identifiable {
+    case saveReadingAid
+    case closeNote
+    case clearRecentHistory(RecentHistoryClearConfirmation)
+    case removeRecentItem(RecentItemRemovalConfirmation)
+
+    var id: String {
+        switch self {
+        case .saveReadingAid: "saveReadingAid"
+        case .closeNote: "closeNote"
+        case .clearRecentHistory: "clearRecentHistory"
+        case .removeRecentItem(let item): item.noteId.uuidString
+        }
+    }
+}
+
 struct ContentView: View {
     let noteId: UUID
     @ObservedObject var appDelegate: AppDelegate
@@ -67,10 +83,8 @@ struct ContentView: View {
     @State private var pastedImageData: Data?
     @State private var isHovering: Bool = false
     @State private var isCommandKeyPressed: Bool = false
-    @State private var showCloseConfirmation: Bool = false
-    @State private var recentHistoryClearConfirmation: RecentHistoryClearConfirmation?
-    @State private var recentItemRemovalConfirmation: RecentItemRemovalConfirmation?
-    @State private var isShowingReadingAidPrompt: Bool = false
+    @State private var presentedDialog: NoteDialog?
+    @State private var actionAfterDialogDismisses: (() -> Void)?
     @State private var readingAidNameDraft: String = ""
     @FocusState private var isReadingAidNameFocused: Bool
     private let persistenceQueue = DispatchQueue(label: "com.coolquicknote.image.persistence", qos: .userInitiated)
@@ -153,8 +167,12 @@ struct ContentView: View {
         return scaledWidth * aspectRatio
     }
 
+    private var canHideOnHover: Bool {
+        disappearOnHover && presentedDialog == nil
+    }
+
     private var shouldHideOnHover: Bool {
-        disappearOnHover && isHovering && !isCommandKeyPressed && !isShowingReadingAidPrompt && !showCloseConfirmation && recentHistoryClearConfirmation == nil && recentItemRemovalConfirmation == nil
+        canHideOnHover && isHovering && !isCommandKeyPressed
     }
 
     private var trimmedReadingAidName: String {
@@ -260,15 +278,17 @@ struct ContentView: View {
             HoverAndWindowController(
                 isHovering: $isHovering,
                 isCommandKeyPressed: $isCommandKeyPressed,
-                disappearOnHover: disappearOnHover
+                disappearOnHover: canHideOnHover
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
         )
-        .overlay(readingAidPromptOverlay)
-        .overlay(closeConfirmationOverlay)
-        .overlay(recentHistoryClearConfirmationOverlay)
-        .overlay(recentItemRemovalConfirmationOverlay)
+        .sheet(item: $presentedDialog, onDismiss: runDialogAction) { dialog in
+            dialogContent(for: dialog)
+                .padding(20)
+                .frame(width: 320)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         .contextMenu {
             if !isReadingAid {
                 Button(action: pasteImageFromClipboard) {
@@ -340,7 +360,7 @@ struct ContentView: View {
     private var recentClosedNotesMenu: some View {
         Menu("Reopen Recently Closed Notes") {
             Button("Clear List…", role: .destructive) {
-                recentHistoryClearConfirmation = .notes
+                presentedDialog = .clearRecentHistory(.notes)
             }
             .disabled(appDelegate.recentClosedNotes.isEmpty)
             Divider()
@@ -355,11 +375,11 @@ struct ContentView: View {
                             appDelegate.reopenRecentlyClosedNote(noteId: note.id)
                         }
                         Button("Remove from Recently Closed…", role: .destructive) {
-                            recentItemRemovalConfirmation = RecentItemRemovalConfirmation(
+                            presentedDialog = .removeRecentItem(RecentItemRemovalConfirmation(
                                 noteId: note.id,
                                 title: title,
                                 isReadingAid: false
-                            )
+                            ))
                         }
                     }
                 }
@@ -370,7 +390,7 @@ struct ContentView: View {
     private var recentClosedReadingAidsMenu: some View {
         Menu("Reopen Recently Closed Reading Aids") {
             Button("Clear List…", role: .destructive) {
-                recentHistoryClearConfirmation = .readingAids
+                presentedDialog = .clearRecentHistory(.readingAids)
             }
             .disabled(appDelegate.recentClosedReadingAids.isEmpty)
             Divider()
@@ -385,11 +405,11 @@ struct ContentView: View {
                             appDelegate.reopenRecentlyClosedReadingAid(noteId: note.id)
                         }
                         Button("Remove from Recently Closed…", role: .destructive) {
-                            recentItemRemovalConfirmation = RecentItemRemovalConfirmation(
+                            presentedDialog = .removeRecentItem(RecentItemRemovalConfirmation(
                                 noteId: note.id,
                                 title: title,
                                 isReadingAid: true
-                            )
+                            ))
                         }
                     }
                 }
@@ -420,175 +440,160 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var readingAidPromptOverlay: some View {
-        if isShowingReadingAidPrompt {
-            ZStack {
-                Color.black.opacity(0.25)
-                    .ignoresSafeArea()
-                VStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "book")
-                            .font(.system(size: 22, weight: .semibold))
-                        Text("Save Reading Aid")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    Text("Enter a name for this reading aid preset.")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                    TextField("Reading aid name", text: $readingAidNameDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
-                        .focused($isReadingAidNameFocused)
-                    HStack(spacing: 12) {
-                        Button("Cancel") {
-                            isShowingReadingAidPrompt = false
-                        }
-                        .keyboardShortcut(.cancelAction)
-                        Button("Save") {
-                            confirmReadingAidSave()
-                        }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(trimmedReadingAidName.isEmpty)
-                    }
-                }
-                .padding(16)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .frame(maxWidth: 320)
-            }
-            .transition(.opacity)
-            .onAppear {
-                isReadingAidNameFocused = true
-            }
+    private func dialogContent(for dialog: NoteDialog) -> some View {
+        switch dialog {
+        case .saveReadingAid:
+            readingAidPrompt
+        case .closeNote:
+            closeConfirmation
+        case .clearRecentHistory(let confirmation):
+            recentHistoryClearConfirmation(for: confirmation)
+        case .removeRecentItem(let confirmation):
+            recentItemRemovalConfirmation(for: confirmation)
         }
     }
 
-    @ViewBuilder
-    private var closeConfirmationOverlay: some View {
-        if showCloseConfirmation {
-            ZStack {
-                Color.black.opacity(0.25)
-                    .ignoresSafeArea()
-
-                VStack(spacing: 10) {
-                    Text("Close Note")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("You can reopen this note from the Reopen Recently Closed Notes menu.")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-
-                    VStack(spacing: 6) {
-                        Button("Save to Notes and Close") {
-                            saveToNotesApp(closeAfterSave: true)
-                        }
-                        Button("Save to Stickies and Close", action: saveToStickiesApp)
-                        Button("Close and Keep Note", action: closeNoteAndKeepInHistory)
-                        Button("Cancel") {
-                            showCloseConfirmation = false
-                        }
-                        .keyboardShortcut(.cancelAction)
-                    }
-                    .controlSize(.small)
-                }
-                .padding(14)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .frame(maxWidth: 280)
+    private var readingAidPrompt: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "book")
+                    .font(.system(size: 22, weight: .semibold))
+                Text("Save Reading Aid")
+                    .font(.system(size: 16, weight: .semibold))
             }
-            .transition(.opacity)
+            Text("Enter a name for this reading aid preset.")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+            TextField("Reading aid name", text: $readingAidNameDraft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 240)
+                .focused($isReadingAidNameFocused)
+            HStack(spacing: 12) {
+                cancelDialogButton
+                Button("Save") {
+                    confirmReadingAidSave()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmedReadingAidName.isEmpty)
+            }
+        }
+        .onAppear {
+            isReadingAidNameFocused = true
         }
     }
 
-    @ViewBuilder
-    private var recentHistoryClearConfirmationOverlay: some View {
-        if let confirmation = recentHistoryClearConfirmation {
-            let isReadingAidHistory = confirmation == .readingAids
+    private var closeConfirmation: some View {
+        VStack(spacing: 10) {
+            Text("Close Note")
+                .font(.system(size: 16, weight: .semibold))
+            Text("Keep this note in Reopen Recently Closed Notes or discard it permanently.")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
 
-            ZStack {
-                Color.black.opacity(0.25)
-                    .ignoresSafeArea()
-
-                VStack(spacing: 12) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 22, weight: .semibold))
-                    Text(isReadingAidHistory
-                         ? "Clear Recently Closed Reading Aids?"
-                         : "Clear Recently Closed Notes?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                    Text("This removes the entire list and cannot be undone.")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-
-                    HStack(spacing: 12) {
-                        Button("Cancel") {
-                            recentHistoryClearConfirmation = nil
-                        }
-                        .keyboardShortcut(.cancelAction)
-
-                        Button("Clear", role: .destructive) {
-                            if isReadingAidHistory {
-                                appDelegate.clearRecentlyClosedReadingAids()
-                            } else {
-                                appDelegate.clearRecentlyClosedNotes()
-                            }
-                            recentHistoryClearConfirmation = nil
-                        }
+            VStack(spacing: 6) {
+                Button("Save to Notes and Close") {
+                    dismissDialog {
+                        saveToNotesApp(closeAfterSave: true)
                     }
-                    .controlSize(.small)
                 }
-                .padding(16)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .frame(maxWidth: 300)
+                Button("Save to Stickies and Close") {
+                    dismissDialog(then: saveToStickiesApp)
+                }
+                Button("Close and Keep Note") {
+                    dismissDialog {
+                        appDelegate.closeNote(id: noteId)
+                    }
+                }
+                Button("Discard", role: .destructive) {
+                    dismissDialog {
+                        appDelegate.closeNote(id: noteId, keepInHistory: false)
+                    }
+                }
+                cancelDialogButton
             }
-            .transition(.opacity)
+            .controlSize(.small)
         }
     }
 
-    @ViewBuilder
-    private var recentItemRemovalConfirmationOverlay: some View {
-        if let confirmation = recentItemRemovalConfirmation {
-            ZStack {
-                Color.black.opacity(0.25)
-                    .ignoresSafeArea()
+    private func recentHistoryClearConfirmation(for confirmation: RecentHistoryClearConfirmation) -> some View {
+        let isReadingAidHistory = confirmation == .readingAids
 
-                VStack(spacing: 12) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 22, weight: .semibold))
-                    Text(confirmation.isReadingAid
-                         ? "Remove Recently Closed Reading Aid?"
-                         : "Remove Recently Closed Note?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                    Text("“\(confirmation.title)” will be removed from the list. This cannot be undone.")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
+        return VStack(spacing: 12) {
+            Image(systemName: "trash")
+                .font(.system(size: 22, weight: .semibold))
+            Text(isReadingAidHistory
+                 ? "Clear Recently Closed Reading Aids?"
+                 : "Clear Recently Closed Notes?")
+                .font(.system(size: 15, weight: .semibold))
+                .multilineTextAlignment(.center)
+            Text("This removes the entire list and cannot be undone.")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
 
-                    HStack(spacing: 12) {
-                        Button("Cancel") {
-                            recentItemRemovalConfirmation = nil
-                        }
-                        .keyboardShortcut(.cancelAction)
+            HStack(spacing: 12) {
+                cancelDialogButton
 
-                        Button("Remove", role: .destructive) {
-                            if confirmation.isReadingAid {
-                                appDelegate.removeRecentlyClosedReadingAid(noteId: confirmation.noteId)
-                            } else {
-                                appDelegate.removeRecentlyClosedNote(noteId: confirmation.noteId)
-                            }
-                            recentItemRemovalConfirmation = nil
-                        }
+                Button("Clear", role: .destructive) {
+                    if isReadingAidHistory {
+                        appDelegate.clearRecentlyClosedReadingAids()
+                    } else {
+                        appDelegate.clearRecentlyClosedNotes()
                     }
-                    .controlSize(.small)
+                    dismissDialog()
                 }
-                .padding(16)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .frame(maxWidth: 320)
             }
-            .transition(.opacity)
+            .controlSize(.small)
         }
+    }
+
+    private func recentItemRemovalConfirmation(for confirmation: RecentItemRemovalConfirmation) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "trash")
+                .font(.system(size: 22, weight: .semibold))
+            Text(confirmation.isReadingAid
+                 ? "Remove Recently Closed Reading Aid?"
+                 : "Remove Recently Closed Note?")
+                .font(.system(size: 15, weight: .semibold))
+                .multilineTextAlignment(.center)
+            Text("“\(confirmation.title)” will be removed from the list. This cannot be undone.")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+
+            HStack(spacing: 12) {
+                cancelDialogButton
+
+                Button("Remove", role: .destructive) {
+                    if confirmation.isReadingAid {
+                        appDelegate.removeRecentlyClosedReadingAid(noteId: confirmation.noteId)
+                    } else {
+                        appDelegate.removeRecentlyClosedNote(noteId: confirmation.noteId)
+                    }
+                    dismissDialog()
+                }
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private var cancelDialogButton: some View {
+        Button("Cancel", role: .cancel) {
+            dismissDialog()
+        }
+        .keyboardShortcut(.cancelAction)
+    }
+
+    private func dismissDialog(then action: (() -> Void)? = nil) {
+        actionAfterDialogDismisses = action
+        presentedDialog = nil
+    }
+
+    private func runDialogAction() {
+        let action = actionAfterDialogDismisses
+        actionAfterDialogDismisses = nil
+        action?()
     }
 
     private var topBar: some View {
@@ -1002,7 +1007,7 @@ struct ContentView: View {
             if isReadingAid {
                 appDelegate.closeNote(id: noteId)
             } else {
-                showCloseConfirmation = true
+                presentedDialog = .closeNote
             }
         }
     }
@@ -1049,7 +1054,7 @@ struct ContentView: View {
                 let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
                 let errorMessage = String(data: errorData, encoding: .utf8) ?? "Unknown error"
 
-                showNotesExportError(errorMessage)
+                showExportError(errorMessage, appName: "Notes", reopenCloseConfirmation: closeAfterSave)
                 return
             }
 
@@ -1059,7 +1064,7 @@ struct ContentView: View {
                 }
             }
         } catch {
-            showNotesExportError(error.localizedDescription)
+            showExportError(error.localizedDescription, appName: "Notes", reopenCloseConfirmation: closeAfterSave)
         }
     }
 
@@ -1074,14 +1079,17 @@ struct ContentView: View {
         return "<div>\(escaped.isEmpty ? "<br>" : escaped)</div>"
     }
 
-    private func showNotesExportError(_ message: String) {
+    private func showExportError(_ message: String, appName: String, reopenCloseConfirmation: Bool) {
         DispatchQueue.main.async {
             let alert = NSAlert()
-            alert.messageText = "Failed to Save to Notes"
+            alert.messageText = "Failed to Save to \(appName)"
             alert.informativeText = message
             alert.alertStyle = .warning
             alert.addButton(withTitle: "OK")
             alert.runModal()
+            if reopenCloseConfirmation, appDelegate.notePanels[noteId] != nil {
+                presentedDialog = .closeNote
+            }
         }
     }
 
@@ -1114,14 +1122,7 @@ struct ContentView: View {
 
         if let errorInfo {
             let errorMessage = errorInfo[NSAppleScript.errorMessage] as? String ?? "Unknown error"
-            DispatchQueue.main.async {
-                let alert = NSAlert()
-                alert.messageText = "Failed to Save to Stickies"
-                alert.informativeText = errorMessage
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-            }
+            showExportError(errorMessage, appName: "Stickies", reopenCloseConfirmation: true)
             return
         }
 
@@ -1130,16 +1131,10 @@ struct ContentView: View {
         }
     }
 
-    private func closeNoteAndKeepInHistory() {
-        DispatchQueue.main.async {
-            appDelegate.closeNote(id: noteId)
-        }
-    }
-
     private func saveCurrentReadingAid() {
         guard isReadingAid else { return }
         readingAidNameDraft = ""
-        isShowingReadingAidPrompt = true
+        presentedDialog = .saveReadingAid
     }
 
     private func confirmReadingAidSave() {
@@ -1152,7 +1147,7 @@ struct ContentView: View {
             size: size,
             backgroundColorName: backgroundColorName
         )
-        isShowingReadingAidPrompt = false
+        dismissDialog()
     }
 
     private func minimizeCurrentWindow() {
@@ -1241,10 +1236,13 @@ struct ContentView: View {
         }
         persistenceQueue.async {
             autoreleasepool {
-                UserDefaults.standard.set(data, forKey: storageKey)
-                guard let image = NSImage(data: data) else { return }
+                let image = NSImage(data: data)
                 DispatchQueue.main.async {
-                    self.pastedImage = image
+                    guard self.appDelegate.notePanels[self.noteId] != nil else { return }
+                    UserDefaults.standard.set(data, forKey: storageKey)
+                    if let image {
+                        self.pastedImage = image
+                    }
                 }
             }
         }
@@ -1255,10 +1253,11 @@ struct ContentView: View {
         persistenceQueue.async {
             autoreleasepool {
                 let data = image.tiffRepresentation
-                if let data {
-                    UserDefaults.standard.set(data, forKey: storageKey)
-                }
                 DispatchQueue.main.async {
+                    guard self.appDelegate.notePanels[self.noteId] != nil else { return }
+                    if let data {
+                        UserDefaults.standard.set(data, forKey: storageKey)
+                    }
                     self.pastedImage = image
                     self.pastedImageData = data
                 }

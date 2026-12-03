@@ -780,21 +780,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         return CGRect(origin: CGPoint(x: clampedX, y: clampedY), size: size)
     }
 
-    func closeNote(id: UUID) {
+    func closeNote(id: UUID, keepInHistory: Bool = true) {
         let closePanel = { [weak self] in
             guard let self else { return }
             guard !self.closingNoteIds.contains(id) else { return }
-            self.closingNoteIds.insert(id)
 
             // The registry is the single source of truth. Searching NSApp.windows
             // can return an older, already-closed panel after a recent item has
             // been reopened with the same note ID.
-            guard let panel = self.notePanels[id] else {
-                self.closingNoteIds.remove(id)
-                return
-            }
+            guard let panel = self.notePanels[id] as? ActivatingPanel else { return }
 
-            (panel as? ActivatingPanel)?.isClosing = true
+            self.closingNoteIds.insert(id)
+            panel.isClosing = true
+            panel.keepInCloseHistory = keepInHistory
 
             // Hiding first makes the close immediate even if AppKit delays or
             // declines `close()` while finishing a menu/event-tracking cycle.
@@ -802,14 +800,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             panel.close()
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak panel] in
-                guard let self, let panel else {
-                    self?.closingNoteIds.remove(id)
-                    return
-                }
-                guard self.notePanels[id] != nil else {
-                    self.closingNoteIds.remove(id)
-                    return
-                }
+                guard let self, let panel else { return }
                 self.handleNotePanelClosed(noteId: id, panel: panel)
             }
         }
@@ -821,32 +812,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    fileprivate func handleNotePanelClosed(noteId: UUID, panel: NSPanel?) {
+    fileprivate func handleNotePanelClosed(noteId: UUID, panel: NSPanel) {
         // A recently closed note is reopened with the same note ID. AppKit can
         // deliver the old panel's close notification after its replacement has
         // already been installed in notePanels. Never let that stale callback
         // unregister (and release the delegate for) the new panel.
-        if let panel,
-           let registeredPanel = notePanels[noteId],
-           registeredPanel !== panel {
-            return
-        }
+        guard notePanels[noteId] === panel else { return }
+
+        let keepInHistory = (panel as? ActivatingPanel)?.keepInCloseHistory ?? true
 
         if let settingsPanel = settingsPanels[noteId] {
             settingsPanel.close()
         }
 
-        let targetPanel = panel ?? notePanels[noteId]
-        if let panel = targetPanel {
+        if keepInHistory {
             saveNoteWindowFrame(id: noteId, frame: panel.frame)
         }
 
         notePanels.removeValue(forKey: noteId)
         notePanelDelegates.removeValue(forKey: noteId)
         noteCount = notePanels.count
-        let storedAsRecent = recordRecentlyClosedNote(noteId: noteId, panel: targetPanel)
+        let storedAsRecent = keepInHistory && recordRecentlyClosedNote(noteId: noteId, panel: panel)
         if !storedAsRecent {
             UserDefaults.standard.removeObject(forKey: imageStorageKey(for: noteId))
+        }
+        if !keepInHistory {
+            UserDefaults.standard.removeObject(forKey: "note_\(noteId.uuidString)_content")
         }
         saveNotes()
         closingNoteIds.remove(noteId)
@@ -1681,7 +1672,8 @@ fileprivate class NotePanelDelegate: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        appDelegate?.handleNotePanelClosed(noteId: noteId, panel: notification.object as? NSPanel)
+        guard let panel = notification.object as? NSPanel else { return }
+        appDelegate?.handleNotePanelClosed(noteId: noteId, panel: panel)
     }
 }
 
@@ -1724,6 +1716,7 @@ private final class ActivatingPanel: NSPanel {
     var noteId: UUID?
     var preventEscapeKeyClose = false
     var isClosing = false
+    var keepInCloseHistory = true
     private var trackingArea: NSTrackingArea?
 
     override func awakeFromNib() {
