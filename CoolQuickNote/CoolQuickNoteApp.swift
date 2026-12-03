@@ -332,31 +332,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         menu.addItem(NSMenuItem(title: "New Reading Aid", action: #selector(createReadingAidNote), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
 
-        let recentMenu = NSMenu()
+        let recentlyClosedMenu = NSMenu()
+        let recentNotesMenu = NSMenu()
         let clearRecentNotesItem = NSMenuItem(
             title: "Clear List…",
             action: #selector(confirmClearRecentlyClosedNotes),
             keyEquivalent: ""
         )
         clearRecentNotesItem.isEnabled = !recentClosedNotes.isEmpty
-        recentMenu.addItem(clearRecentNotesItem)
-        recentMenu.addItem(NSMenuItem.separator())
+        recentNotesMenu.addItem(clearRecentNotesItem)
+        recentNotesMenu.addItem(NSMenuItem.separator())
         if recentClosedNotes.isEmpty {
             let emptyItem = NSMenuItem(title: "No Recently Closed Notes", action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
-            recentMenu.addItem(emptyItem)
+            recentNotesMenu.addItem(emptyItem)
         } else {
             for note in recentClosedNotes {
                 let title = titleForRecentClosedNote(note)
                 let item = NSMenuItem(title: title, action: #selector(reopenRecentClosedNoteAction(_:)), keyEquivalent: "")
                 item.representedObject = note.id
-                recentMenu.addItem(item)
+                recentNotesMenu.addItem(item)
             }
         }
 
-        let recentItem = NSMenuItem(title: "Reopen Recently Closed Notes", action: nil, keyEquivalent: "")
-        recentItem.submenu = recentMenu
-        menu.addItem(recentItem)
+        let recentNotesItem = NSMenuItem(title: "Notes", action: nil, keyEquivalent: "")
+        recentNotesItem.submenu = recentNotesMenu
+        recentlyClosedMenu.addItem(recentNotesItem)
 
         let recentReadingAidMenu = NSMenu()
         let clearRecentReadingAidsItem = NSMenuItem(
@@ -380,9 +381,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
         }
 
-        let recentReadingAidItem = NSMenuItem(title: "Reopen Recently Closed Reading Aids", action: nil, keyEquivalent: "")
+        let recentReadingAidItem = NSMenuItem(title: "Reading Aids", action: nil, keyEquivalent: "")
         recentReadingAidItem.submenu = recentReadingAidMenu
-        menu.addItem(recentReadingAidItem)
+        recentlyClosedMenu.addItem(recentReadingAidItem)
+
+        let recentlyClosedItem = NSMenuItem(title: "Recently Closed", action: nil, keyEquivalent: "")
+        recentlyClosedItem.submenu = recentlyClosedMenu
+        menu.addItem(recentlyClosedItem)
         menu.addItem(NSMenuItem.separator())
 
         let hideShowTitle = areNotesHidden ? "Show All Notes" : "Hide All Notes"

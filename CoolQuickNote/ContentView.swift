@@ -290,43 +290,7 @@ struct ContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .contextMenu {
-            if !isReadingAid {
-                Button(action: pasteImageFromClipboard) {
-                    Label("Paste Image", systemImage: "doc.on.clipboard")
-                }
-                Button(action: insertCurrentDateTime) {
-                    Label("Insert Date & Time", systemImage: "calendar.badge.clock")
-                }
-                Button(action: insertCurrentDateOnly) {
-                    Label("Insert Date", systemImage: "calendar")
-                }
-                .keyboardShortcut("d", modifiers: .command)
-                Button(action: insertCurrentTimeOnly) {
-                    Label("Insert Time", systemImage: "clock")
-                }
-                .keyboardShortcut("t", modifiers: .command)
-                Divider()
-            }
-            backgroundColorMenu
-            opacityMenu
-            if !isReadingAid {
-                textSizeMenu
-            }
-            Divider()
-            settingsCommands
-            Divider()
-            readingAidPresetsMenu
-            Divider()
-            recentClosedNotesMenu
-            recentClosedReadingAidsMenu
-            Divider()
-            noteOptionsMenu
-            Divider()
-            windowActionsMenu
-            Divider()
-            Button(action: { appDelegate.presentTipJar(from: resolveWindow()) }) {
-                Label("Leave a Tip", systemImage: "cup.and.saucer.fill")
-            }
+            noteContextMenu
         }
         .background(WindowAccessor(window: $currentWindow))
         .onAppear {
@@ -357,8 +321,84 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var noteContextMenu: some View {
+        if !isReadingAid {
+            insertMenu
+        }
+
+        Menu("Appearance", systemImage: "paintpalette") {
+            backgroundColorMenu
+            opacityMenu
+            if !isReadingAid {
+                textSizeMenu
+            }
+        }
+
+        Divider()
+
+        if !isReadingAid {
+            Button(action: createNewNote) {
+                Label("New Note", systemImage: "plus.circle")
+            }
+        }
+        readingAidMenu
+        Menu("Recently Closed", systemImage: "clock.arrow.circlepath") {
+            recentClosedNotesMenu
+            recentClosedReadingAidsMenu
+        }
+
+        Divider()
+
+        noteOptionsCommands
+
+        Divider()
+
+        windowPlacementCommands
+
+        Divider()
+
+        Menu("Window", systemImage: "macwindow") {
+            windowSizeCommands
+            Divider()
+            hideAllNotesCommand
+        }
+        if !isReadingAid {
+            saveToNotesCommand
+        }
+        Button(action: openSettings) {
+            Label("Settings", systemImage: "gear")
+        }
+        closeNoteCommand
+
+        Divider()
+
+        Button(action: { appDelegate.presentTipJar(from: resolveWindow()) }) {
+            Label("Leave a Tip", systemImage: "cup.and.saucer.fill")
+        }
+    }
+
+    private var insertMenu: some View {
+        Menu("Insert", systemImage: "text.insert") {
+            Button(action: pasteImageFromClipboard) {
+                Label("Paste Image", systemImage: "doc.on.clipboard")
+            }
+            Button(action: insertCurrentDateTime) {
+                Label("Insert Date & Time", systemImage: "calendar.badge.clock")
+            }
+            Button(action: insertCurrentDateOnly) {
+                Label("Insert Date", systemImage: "calendar")
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            Button(action: insertCurrentTimeOnly) {
+                Label("Insert Time", systemImage: "clock")
+            }
+            .keyboardShortcut("t", modifiers: .command)
+        }
+    }
+
     private var recentClosedNotesMenu: some View {
-        Menu("Reopen Recently Closed Notes") {
+        Menu("Notes") {
             Button("Clear List…", role: .destructive) {
                 presentedDialog = .clearRecentHistory(.notes)
             }
@@ -388,7 +428,7 @@ struct ContentView: View {
     }
 
     private var recentClosedReadingAidsMenu: some View {
-        Menu("Reopen Recently Closed Reading Aids") {
+        Menu("Reading Aids") {
             Button("Clear List…", role: .destructive) {
                 presentedDialog = .clearRecentHistory(.readingAids)
             }
@@ -640,23 +680,6 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var settingsCommands: some View {
-        Button(action: openSettings) {
-            Label("Settings", systemImage: "gear")
-        }
-
-        if !isReadingAid {
-            Button(action: createNewNote) {
-                Label("New Note", systemImage: "plus.circle")
-            }
-        }
-
-        Button(action: createReadingAidNote) {
-            Label("Add Reading Aid", systemImage: "book")
-        }
-    }
-
-    @ViewBuilder
     private var backgroundColorMenu: some View {
         Menu {
             if isReadingAid {
@@ -745,15 +768,17 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var readingAidPresetsMenu: some View {
+    private var readingAidMenu: some View {
         Menu {
+            Button(action: createReadingAidNote) {
+                Label("Add Reading Aid", systemImage: "book")
+            }
             if isReadingAid {
                 Button(action: saveCurrentReadingAid) {
                     Label("Save Reading Aid", systemImage: "square.and.arrow.down")
                 }
-                Divider()
             }
+            Divider()
 
             if appDelegate.readingAidPresets.isEmpty {
                 Button("No Saved Reading Aids") {}
@@ -786,7 +811,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var noteOptionsMenu: some View {
+    private var noteOptionsCommands: some View {
         Button {
             dynamicSizingEnabled.toggle()
             if dynamicSizingEnabled {
@@ -910,6 +935,25 @@ struct ContentView: View {
 
     @ViewBuilder
     private var windowActionsMenu: some View {
+        windowPlacementCommands
+
+        if !isReadingAid {
+            Divider()
+            saveToNotesCommand
+        }
+
+        Divider()
+        windowSizeCommands
+
+        Divider()
+        hideAllNotesCommand
+
+        Divider()
+        closeNoteCommand
+    }
+
+    @ViewBuilder
+    private var windowPlacementCommands: some View {
         Button {
             alwaysOnTop.toggle()
             appDelegate.updateAlwaysOnTop(for: noteId, alwaysOnTop: alwaysOnTop)
@@ -940,16 +984,16 @@ struct ContentView: View {
             Text("Show All Notes on All Desktops")
         }
         .keyboardShortcut("g", modifiers: .command)
+    }
 
-        if !isReadingAid {
-            Divider()
-            Button("Save to Notes", systemImage: "note.text") {
-                saveToNotesApp(closeAfterSave: false)
-            }
+    private var saveToNotesCommand: some View {
+        Button("Save to Notes", systemImage: "note.text") {
+            saveToNotesApp(closeAfterSave: false)
         }
+    }
 
-        Divider()
-
+    @ViewBuilder
+    private var windowSizeCommands: some View {
         Button("Minimize", systemImage: "minus.square") {
             minimizeCurrentWindow()
         }
@@ -959,15 +1003,15 @@ struct ContentView: View {
             toggleZoomCurrentWindow()
         }
         .disabled(resolveWindow() == nil)
+    }
 
-        Divider()
-
+    private var hideAllNotesCommand: some View {
         Button("Hide All Notes", systemImage: "eye.slash") {
             appDelegate.hideAllNotes()
         }
+    }
 
-        Divider()
-
+    private var closeNoteCommand: some View {
         Button("Close Note", systemImage: "xmark.circle") {
             closeNote()
         }
