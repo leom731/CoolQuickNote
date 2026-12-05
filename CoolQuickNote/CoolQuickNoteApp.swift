@@ -698,6 +698,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let defaultSize = CGSize(width: 300, height: 300)
         let initialSize = CGSize(width: defaultSize.width * 0.75, height: defaultSize.height * 0.75)
         let initialFrame = noteData.windowFrame ?? defaultFrameForFirstLaunch(size: initialSize)
+        // Let notes appear over another app's full-screen window without activating CoolQuickNote.
         let panel = ActivatingPanel(
             contentRect: initialFrame,
             styleMask: [.nonactivatingPanel, .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -718,7 +719,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
         panel.isRestorable = false
         hideStandardWindowButtons(for: panel)
 
@@ -748,11 +748,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         panel.delegate = notePanelDelegate
         notePanelDelegates[noteData.id] = notePanelDelegate
 
-        panel.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-
         notePanels[noteData.id] = panel
         noteCount = notePanels.count
+
+        panel.orderFrontRegardless()
+        if panel.isOnActiveSpace {
+            panel.makeKey()
+        }
 
         // If stayOnThisScreen is enabled and we have a saved space, try to restore it
         if stayOnThisScreen, let savedSpaceID = noteData.savedSpaceIdentifier {
@@ -879,7 +881,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         for panel in settingsPanels.values {
             panel.orderFrontRegardless()
         }
-        NSApp.activate(ignoringOtherApps: true)
         updateMenuBarMenu()
     }
 
@@ -1609,8 +1610,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func reopenRecentlyClosedNote(noteId: UUID) {
         if let panel = notePanels[noteId] {
-            panel.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            if panel.isOnActiveSpace {
+                panel.makeKeyAndOrderFront(nil)
+            }
             return
         }
 
@@ -1626,8 +1628,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func reopenRecentlyClosedReadingAid(noteId: UUID) {
         if let panel = notePanels[noteId] {
-            panel.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            if panel.isOnActiveSpace {
+                panel.makeKeyAndOrderFront(nil)
+            }
             return
         }
 
@@ -1728,10 +1731,6 @@ private final class ActivatingPanel: NSPanel {
         super.awakeFromNib()
     }
 
-    override func makeKeyAndOrderFront(_ sender: Any?) {
-        super.makeKeyAndOrderFront(sender)
-    }
-
     override func sendEvent(_ event: NSEvent) {
         if preventEscapeKeyClose,
            event.type == .keyDown,
@@ -1741,30 +1740,11 @@ private final class ActivatingPanel: NSPanel {
         }
 
         super.sendEvent(event)
-        switch event.type {
-        case .leftMouseDown:
-            // Defer activation to the next run loop to avoid QoS inversion warnings inside AppKit.
-            RunLoop.main.perform(inModes: [.common]) { [weak self] in
-                // A reading aid closes immediately from its SwiftUI menus. The
-                // mouse-down that opened one of those menus may leave this
-                // activation queued until after close(), so never bring a panel
-                // back once the close action has hidden it.
-                guard let self, self.isVisible, !self.isClosing, self.isOnActiveSpace else { return }
-                self.makeKeyAndOrderFront(nil)
-                if !self.isKeyWindow {
-                    self.makeKey()
-                }
-                if !NSApp.isActive {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
-        default:
-            break
-        }
     }
 
     override var canBecomeKey: Bool {
-        true
+        // AppKit can try to restore the last key window as a Space changes.
+        !isClosing && (!collectionBehavior.contains(.managed) || isOnActiveSpace)
     }
 
     override var acceptsMouseMovedEvents: Bool {

@@ -1614,7 +1614,8 @@ struct NoteTextEditor: NSViewRepresentable {
 
         if isFocused, textView.window?.firstResponder != textView {
             DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
+                guard let window = textView.window, window.isVisible, window.isOnActiveSpace else { return }
+                window.makeFirstResponder(textView)
             }
         }
     }
@@ -2062,7 +2063,7 @@ struct HoverAndWindowController: NSViewRepresentable {
 
             let shouldIgnore = hovering && !commandPressed && !isMouseButtonPressed && !isContextMenuOpen && disappearOnHover
             let workItem = DispatchWorkItem { [weak window] in
-                guard let window = window else { return }
+                guard let window, window.isVisible, window.isOnActiveSpace else { return }
                 if window.ignoresMouseEvents != shouldIgnore {
                     window.ignoresMouseEvents = shouldIgnore
                 }
@@ -2123,7 +2124,7 @@ struct HoverAndWindowController: NSViewRepresentable {
             hoverWorkItem?.cancel()
 
             let workItem = DispatchWorkItem { [weak self, weak window] in
-                guard let self,
+                guard let self, let window, window.isVisible, window.isOnActiveSpace,
                       self.isPointerInside,
                       !self.isMouseButtonPressed,
                       !self.isContextMenuOpen else { return }
@@ -2142,6 +2143,7 @@ final class HoverControlView: NSView {
     private var flagsMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
+    private var activeSpaceObserver: Any?
     private var menuBeginObserver: Any?
     private var menuEndObserver: Any?
     private var menuTrackingDepth: Int = 0
@@ -2188,8 +2190,6 @@ final class HoverControlView: NSView {
     private func setupMonitors() {
         if flagsMonitor == nil {
             flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                let isPressed = event.modifierFlags.contains(.command)
-                self?.coordinator?.isCommandKeyPressed = isPressed
                 self?.updateHoverState(with: event)
                 return event
             }
@@ -2227,6 +2227,16 @@ final class HoverControlView: NSView {
             }
         }
 
+        if activeSpaceObserver == nil {
+            activeSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshHoverState()
+            }
+        }
+
         if menuBeginObserver == nil {
             menuBeginObserver = NotificationCenter.default.addObserver(
                 forName: NSMenu.didBeginTrackingNotification,
@@ -2260,6 +2270,10 @@ final class HoverControlView: NSView {
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
+        }
+        if let observer = activeSpaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            activeSpaceObserver = nil
         }
         if let observer = menuBeginObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -2296,13 +2310,21 @@ final class HoverControlView: NSView {
 
     private func updateHoverState(with event: NSEvent?) {
         guard let coordinator = coordinator, let window = window else { return }
-        let isHoveringNow = window.frame.contains(NSEvent.mouseLocation)
+        let isOnActiveSpace = window.isVisible && window.isOnActiveSpace
+        let isHoveringNow = isOnActiveSpace && window.frame.contains(NSEvent.mouseLocation)
         if coordinator.isPointerInside != isHoveringNow {
             coordinator.pointerChanged(isInside: isHoveringNow, window: window)
         }
+        guard isOnActiveSpace else {
+            if coordinator.isMouseButtonPressed {
+                coordinator.mouseButtonChanged(isPressed: false, window: window)
+            }
+            return
+        }
 
-        if let event = event {
-            coordinator.isCommandKeyPressed = event.modifierFlags.contains(.command)
+        let commandPressed = (event?.modifierFlags ?? NSEvent.modifierFlags).contains(.command)
+        if coordinator.isCommandKeyPressed != commandPressed {
+            coordinator.isCommandKeyPressed = commandPressed
         }
 
         if !isMenuTracking && !coordinator.isMouseButtonPressed {
